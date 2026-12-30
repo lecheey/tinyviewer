@@ -9,6 +9,8 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use image::{RgbaImage, imageops};
 
+static APP_NAME: &str = "TinyViewer";
+
 //#[derive(Default)]
 pub struct App{
     // окно приложения
@@ -40,7 +42,7 @@ impl App{
             img_list: img_list,
             img_index: img_index,
             img: RgbaImage::new(1, 1),
-            title: "My app".to_string(),
+            title: APP_NAME.to_string(),
             window: None,
             surface: None,
             backbuffer: Vec::new(),
@@ -443,7 +445,7 @@ impl ApplicationHandler for App{
                     let img_name = self.title.clone();
                     let n = self.img_index + 1;
                     let t = self.img_list.len();
-                    window.set_title(&format!("My app [{n}/{t}] {img_name}"));
+                    window.set_title(&format!("{APP_NAME} [{n}/{t}] {img_name}"));
                     let (img_w, img_h) = self.img.dimensions(); // параметры изображения
                     self.fit_image_size(img_w, img_h, size.width, size.height);
                 }
