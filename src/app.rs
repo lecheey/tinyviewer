@@ -11,31 +11,36 @@ use image::{RgbaImage, imageops};
 
 //#[derive(Default)]
 pub struct App{
+    // окно приложения
     window: Option<Arc<Window>>,
     surface: Option<Surface<Arc<Window>, Arc<Window>>>,
-    img: RgbaImage,
-    backbuffer: Vec<u32>,
-    backbuffer_size: (u32, u32),
-    needs_fit: bool,
-    needs_full_redraw: bool,
-    title: String, 
     background_color: u32, 
-    zoom: f32,
-    offset_x: f32,
-    offset_y: f32,
     drag_accum_x: f32,
     drag_accum_y: f32,
     last_cursor: (f32, f32),
     is_dragging: bool,
+    // свойства изображения
+    title: String, 
+    img: RgbaImage,
+    img_index: u32,
+    backbuffer: Vec<u32>,
+    backbuffer_size: (u32, u32),
+    needs_fit: bool,
+    needs_full_redraw: bool,
+    zoom: f32,
+    offset_x: f32,
+    offset_y: f32,
+    // список изображений
     img_list: Vec<String>,
 }
 
 impl App{
-    pub fn new(img: RgbaImage, title: String, img_list: Vec<String>) -> Self{
+    pub fn new(img_list: Vec<String>, img_index: u32) -> Self{
         Self{
-            img: img,
-            title: title,
             img_list: img_list,
+            img_index: img_index,
+            img: RgbaImage::new(1, 1),
+            title: "My app".to_string(),
             window: None,
             surface: None,
             backbuffer: Vec::new(),
@@ -52,28 +57,42 @@ impl App{
             is_dragging: false,
         }
     }
+     
+    fn open_image(&mut self, path: String) -> RgbaImage{
+        //println!("Пробуем открыть изображение {}", path);
+        self.needs_full_redraw = true;
+        self.title = path.clone();
+        
+        if let Ok(img) = image::open(path){
+            println!("Размер: {}x{}", img.width(), img.height());
+            //println!("Успех: открылось!");
+            self.needs_fit = true;
+            img.to_rgba8()
+        } else {
+            eprintln!("Ошибка: не открылось!");
+            RgbaImage::new(1, 1)
+        }
+    }
 
-    fn set_fullscreen(&mut self, img_w: u32, img_h: u32, win_w: u32, win_h: u32){
+    fn fit_image_size(&mut self, img_w: u32, img_h: u32, win_w: u32, win_h: u32){
         let fit_zoom = (win_w as f32 / img_w as f32).min(win_h as f32 / img_h as f32);
         self.zoom = fit_zoom.min(1.0);
     }
 
-    fn zoom_img(&mut self, zoomType: char, ratio: f32){
+    fn zoom_img(&mut self, zoom_type: char, ratio: f32){
         let Some(window) = self.window.clone() else { return };
         let zoom_old = self.zoom;
         self.zoom = (self.zoom * (1.0 + ratio * 0.05)).clamp(0.1, 10.0);
         
-        if (self.zoom - zoom_old).abs() < f32::EPSILON {
-            //println!("максимальное увеличение");
-            return; // зум не изменился — не перерисовываем
-        }
+        // зум не изменился — не перерисовываем
+        if (self.zoom - zoom_old).abs() < f32::EPSILON { return; }
 
         let zoom_old_inv = 1.0 / zoom_old;
         let zoom_new = self.zoom;
         let size = window.inner_size();
         let (w, h) = (size.width, size.height);
         
-        match zoomType{
+        match zoom_type{
             's' => {
                 let (ax, ay) = self.last_cursor;
                 self.offset_x = ax - ((ax - self.offset_x) * zoom_old_inv) * zoom_new;
@@ -85,7 +104,7 @@ impl App{
                 self.offset_x = ax - ((ax - self.offset_x) * zoom_old_inv) * zoom_new;
                 self.offset_y = ay - ((ay - self.offset_y) * zoom_old_inv) * zoom_new;
             },
-            _ => eprintln!("bad zoom type!"),
+            _ => eprintln!("Неверный тип увеличения!"),
         }
 
         self.needs_fit = false;
@@ -124,7 +143,8 @@ impl App{
         let raw = self.img.as_raw();
         let img_w_usize = img_w as usize;
         let mut idx = 0usize;
-    
+
+
         for y in 0..h {
             let fy = (y as f32 - self.offset_y) * inv_zoom;
             let row_oob = fy < 0.0 || fy >= (img_h - 1) as f32;
@@ -345,54 +365,47 @@ impl App{
         self.img = imageops::rotate90(&self.img);
         self.needs_fit = true;
         self.needs_full_redraw = true;
+        if let Some(w) = &self.window { w.request_redraw(); }
     }
 
     fn flip_img_h(&mut self){
         self.img = imageops::flip_horizontal(&self.img);
         self.needs_fit = true;
         self.needs_full_redraw = true;
+        if let Some(w) = &self.window { w.request_redraw(); }
     }
     
     fn flip_img_v(&mut self){
         self.img = imageops::flip_vertical(&self.img);
         self.needs_fit = true;
         self.needs_full_redraw = true;
+        if let Some(w) = &self.window { w.request_redraw(); }
     }
-
+    
     fn open_next_img(&mut self){
-        for i in 0..self.img_list.len(){
-            if self.img_list[i] == self.title{
-                if i >= (self.img_list.len() - 1){
-                    self.title = self.img_list[0].clone();
-                } else {
-                    self.title = self.img_list[i+1].clone();
-                }
-                break
-            }
-        }
-        self.img = image::open(self.title.clone())
-            .expect("Не удалось открыть изображение")
-            .to_rgba8(); // пробуем открыть изображение
-        self.needs_fit = true;
-        self.needs_full_redraw = true;
-    }
+        if self.img_list.len() != 1{
+            let mut i = (self.img_index + 1) as usize; 
+            if i >= self.img_list.len(){ i = 0; }
 
-    fn open_prev_img(&mut self){
-        for i in 0..self.img_list.len(){
-            if self.img_list[i] == self.title{
-                if i == 0{
-                    self.title = self.img_list[self.img_list.len() - 1].clone();
-                } else {
-                    self.title = self.img_list[i - 1].clone();
-                }
-                break
-            }
+            self.img_index = i as u32;
+            self.img = self.open_image(self.img_list[i].clone());
+            if let Some(w) = &self.window { w.request_redraw(); }
         }
-        self.img = image::open(self.title.clone())
-            .expect("Не удалось открыть изображение")
-            .to_rgba8(); // пробуем открыть изображение
-        self.needs_fit = true;
-        self.needs_full_redraw = true;
+    }
+    
+    fn open_prev_img(&mut self){
+        if self.img_list.len() != 1{
+            let mut i = self.img_index as usize; 
+            if i == 0{
+                i = self.img_list.len() - 1 ;
+            } else {
+                i = (self.img_index - 1) as usize; 
+            }
+            
+            self.img_index = i as u32;
+            self.img = self.open_image(self.img_list[i].clone());
+            if let Some(w) = &self.window { w.request_redraw(); }
+        }
     }
 }
 
@@ -400,7 +413,6 @@ impl App{
 impl ApplicationHandler for App{
     fn resumed(&mut self, event_loop: &ActiveEventLoop){
         let attributes = Window::default_attributes()
-                            //.with_title(self.title.clone())
                             .with_inner_size(LogicalSize::new(800, 600));
 
         let window = Arc::new(event_loop.create_window(attributes).unwrap());
@@ -409,34 +421,35 @@ impl ApplicationHandler for App{
 
         self.window = Some(window);
         self.surface = Some(surface);
+        self.img = self.open_image(self.img_list[self.img_index as usize].clone());
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop,
                                 id: WindowId, event: WindowEvent){
         match event{
             WindowEvent::CloseRequested => {
-                //println!("Выход из программы");
                 event_loop.exit();
             },
             WindowEvent::RedrawRequested => {
-                // проверяем наличие окна и поверхности
-                let Some(window) = self.window.clone() else { return };
+                let Some(window) = self.window.clone() else { return }; // проверяем наличие окна и поверхности
                 let size = window.inner_size(); // размер окна
                 if size.width == 0 || size.height == 0 { return; } // проверяем, что размер окна не равен 0
 
                 let (w, h) = (size.width, size.height);
                 if w == 0 || h == 0 { return; }
-                
+
+                // настраиваем размер первого кадра, чтобы он поместился в окно
                 if self.needs_fit == true{
-                    let a = self.title.clone();
-                    window.set_title(&format!("My app {a}"));
+                    let img_name = self.title.clone();
+                    let n = self.img_index + 1;
+                    let t = self.img_list.len();
+                    window.set_title(&format!("My app [{n}/{t}] {img_name}"));
                     let (img_w, img_h) = self.img.dimensions(); // параметры изображения
-                    self.set_fullscreen(img_w, img_h, size.width, size.height);
-                    //println!("первый запуск");
+                    self.fit_image_size(img_w, img_h, size.width, size.height);
                 }
                 
+                // размер изменился или первый кадр — полная перерисовка
                 if self.needs_full_redraw || self.backbuffer_size != (w, h) || self.backbuffer.len() != (w * h) as usize {
-                    // размер изменился или первый кадр — полная перерисовка
                     self.full_redraw(w, h);
                     self.backbuffer_size = (w, h);
                     self.needs_full_redraw = false;
@@ -453,11 +466,11 @@ impl ApplicationHandler for App{
                 buffer.present().unwrap();
             },
             WindowEvent::MouseInput { state: ElementState::Pressed,
-                                        button: MouseButton::Left, .. } => {
+                                      button: MouseButton::Left, .. } => {
                 self.is_dragging = true;
             },
             WindowEvent::MouseInput { state: ElementState::Released,
-                                        button: MouseButton::Left, .. } => {
+                                      button: MouseButton::Left, .. } => {
                 self.is_dragging = false;
             },
             WindowEvent::CursorMoved{position, ..} => {
@@ -513,32 +526,13 @@ impl ApplicationHandler for App{
                     ..
             } => {
                 match physical_key{
-                    PhysicalKey::Code(KeyCode::ArrowUp) => {
-                        self.zoom_img('a', 1.0);
-                    },
-                    PhysicalKey::Code(KeyCode::ArrowDown) => {
-                        self.zoom_img('a', -1.0);
-                    },
-                    PhysicalKey::Code(KeyCode::ArrowRight) => {
-                        self.open_next_img();
-                        if let Some(w) = &self.window { w.request_redraw(); }
-                    },
-                    PhysicalKey::Code(KeyCode::ArrowLeft) => {
-                        self.open_prev_img();
-                        if let Some(w) = &self.window { w.request_redraw(); }
-                    },
-                    PhysicalKey::Code(KeyCode::KeyR) => {
-                        self.rotate_img();
-                        if let Some(w) = &self.window { w.request_redraw(); }
-                    },
-                    PhysicalKey::Code(KeyCode::KeyV) => {
-                        self.flip_img_v();
-                        if let Some(w) = &self.window { w.request_redraw(); }
-                    },
-                    PhysicalKey::Code(KeyCode::KeyH) => {
-                        self.flip_img_h();
-                        if let Some(w) = &self.window { w.request_redraw(); }
-                    },
+                    PhysicalKey::Code(KeyCode::ArrowUp) => { self.zoom_img('a', 1.0); },
+                    PhysicalKey::Code(KeyCode::ArrowDown) => { self.zoom_img('a', -1.0); },
+                    PhysicalKey::Code(KeyCode::ArrowRight) => { self.open_next_img(); },
+                    PhysicalKey::Code(KeyCode::ArrowLeft) => { self.open_prev_img(); },
+                    PhysicalKey::Code(KeyCode::KeyR) => { self.rotate_img(); },
+                    PhysicalKey::Code(KeyCode::KeyV) => { self.flip_img_v(); },
+                    PhysicalKey::Code(KeyCode::KeyH) => { self.flip_img_h(); },
                     _ => {}
                 }
             }
